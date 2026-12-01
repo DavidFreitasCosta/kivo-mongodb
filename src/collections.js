@@ -1,4 +1,10 @@
-// Definição das 9 coleções do banco "kivo".
+// Definição das 3 coleções do banco "kivo".
+//
+//   brokerages -> a corretora com TUDO que é dela embutido: plano, histórico de planos, usuários,
+//                 seguradoras conectadas, rótulos, carteira e faturas (listas pequenas, lidas juntas)
+//   customers  -> clientes finais (podem ser milhares por corretora: ficam separados)
+//   usage      -> eventos de consumo de IA e mensagens (crescem sem parar: ficam separados)
+//
 // Cada coleção tem:
 //   - validator: regras ($jsonSchema) que o MongoDB confere antes de aceitar um documento;
 //   - indexes: índices para buscas rápidas e para garantir valores únicos.
@@ -15,10 +21,16 @@ const pattern = (regex) => ({ bsonType: "string", pattern: regex });
 
 const E164_PHONE = "^\\+[1-9][0-9]{7,14}$"; // ex.: +5534999990000
 const EMAIL = "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$";
+const HEX_COLOR = "^#[0-9A-Fa-f]{6}$";
 
-// Subdocumento (fica dentro de outro documento, sem _id próprio)
+// Subdocumento (fica dentro de outro documento)
 function subdocument(required, properties) {
   return { bsonType: "object", required, properties, additionalProperties: false };
+}
+
+// Lista de subdocumentos
+function arrayOf(item, { minItems = 0 } = {}) {
+  return { bsonType: "array", minItems, items: item };
 }
 
 // Documento principal da coleção (inclui o _id)
@@ -33,14 +45,27 @@ function document(required, properties) {
   };
 }
 
+// Plano: usado no plano atual e no histórico
+const planFields = {
+  planName: oneOf("starter", "pro", "business"),
+  monthlyPrice: money,
+  includedAiTokens: count, // franquia de tokens de IA por mês
+  includedMessages: count, // franquia de mensagens por mês
+  maxUsers: { bsonType: "int", minimum: 1 },
+  startedAt: date,
+};
+
 // ---------- As coleções ----------
 export const collections = [
   {
-    // Corretoras: dados de cadastro e segmento
     name: "brokerages",
     validator: document(
-      ["legalName", "tradeName", "taxId", "segments", "address", "contact", "status", "createdAt"],
+      [
+        "legalName", "tradeName", "taxId", "segments", "address", "contact", "status",
+        "plan", "planHistory", "users", "insurers", "labels", "wallet", "invoices", "createdAt",
+      ],
       {
+        // --- cadastro ---
         legalName: string,
         tradeName: string,
         taxId: pattern("^[0-9]{14}$"), // CNPJ só com números
@@ -65,107 +90,119 @@ export const collections = [
           whatsapp: pattern(E164_PHONE),
         }),
         status: oneOf("active", "suspended", "canceled"),
+
+        // --- plano atual + histórico ---
+        plan: subdocument(Object.keys(planFields).concat("renewsAt"), {
+          ...planFields,
+          renewsAt: date,
+        }),
+        planHistory: arrayOf(
+          subdocument(["planName", "monthlyPrice", "startedAt", "endedAt"], {
+            planName: planFields.planName,
+            monthlyPrice: money,
+            startedAt: date,
+            endedAt: date,
+          })
+        ),
+
+        // --- usuários do painel (dono, admin, atendente) ---
+        users: arrayOf(
+          subdocument(["userId", "name", "email", "phone", "role", "passwordHash", "createdAt"], {
+            userId: objectId,
+            name: string,
+            email: pattern(EMAIL),
+            phone: pattern(E164_PHONE),
+            role: oneOf("owner", "admin", "agent"),
+            passwordHash: pattern("^scrypt\\$[0-9a-f]+\\$[0-9a-f]+$"),
+            createdAt: date,
+          }),
+          { minItems: 1 }
+        ),
+
+        // --- conexões com seguradoras ---
+        insurers: arrayOf(
+          subdocument(["insurerName", "status", "capabilities", "connectedAt", "lastSyncAt"], {
+            insurerName: string,
+            status: oneOf("connected", "disconnected", "error"),
+            capabilities: {
+              bsonType: "array",
+              uniqueItems: true,
+              items: oneOf("bank_slip_copy", "policy_lookup", "claim_status", "roadside_assistance"),
+            },
+            connectedAt: date,
+            lastSyncAt: dateOrNull,
+            lastError: string,
+          })
+        ),
+
+        // --- rótulos para organizar os clientes ---
+        labels: arrayOf(
+          subdocument(["labelId", "name", "color"], {
+            labelId: objectId,
+            name: string,
+            color: pattern(HEX_COLOR),
+          })
+        ),
+
+        // --- carteira: saldo e limite de negativado ---
+        wallet: subdocument(["balance", "overdraftLimit", "currency", "status", "updatedAt"], {
+          balance: money, // pode ficar negativo, até o overdraftLimit
+          overdraftLimit: money, // quanto a corretora pode ficar negativa
+          currency: oneOf("BRL"),
+          status: oneOf("ok", "negative", "blocked"),
+          updatedAt: date,
+        }),
+
+        // --- faturas: mensalidade do plano e recarga da carteira ---
+        invoices: arrayOf({
+          ...subdocument(
+            ["invoiceId", "type", "description", "amount", "paymentMethod", "status", "dueDate", "paidAt", "createdAt"],
+            {
+              invoiceId: objectId,
+              type: oneOf("plan", "wallet_top_up"),
+              planName: planFields.planName, // só quando type = "plan"
+              description: string,
+              amount: money,
+              paymentMethod: oneOf("pix", "boleto", "credit_card"),
+              status: oneOf("pending", "paid", "overdue", "canceled"),
+              dueDate: date,
+              paidAt: dateOrNull,
+              createdAt: date,
+            }
+          ),
+          // fatura de plano TEM planName; recarga NÃO tem
+          anyOf: [
+            { properties: { type: { enum: ["plan"] } }, required: ["planName"] },
+            { properties: { type: { enum: ["wallet_top_up"] } }, not: { required: ["planName"] } },
+          ],
+        }),
+
         createdAt: date,
       }
     ),
-    indexes: [{ key: { taxId: 1 }, name: "unique_tax_id", unique: true }],
-  },
-
-  {
-    // Plano de cada corretora (histórico: um documento por assinatura)
-    name: "plans",
-    validator: document(
-      [
-        "brokerageId", "planName", "monthlyPrice", "includedAiTokens", "includedMessages",
-        "maxUsers", "status", "startedAt", "renewsAt", "canceledAt",
-      ],
-      {
-        brokerageId: objectId,
-        planName: oneOf("starter", "pro", "business"),
-        monthlyPrice: money,
-        includedAiTokens: count, // franquia de tokens de IA por mês
-        includedMessages: count, // franquia de mensagens por mês
-        maxUsers: { bsonType: "int", minimum: 1 },
-        status: oneOf("active", "canceled"),
-        startedAt: date,
-        renewsAt: dateOrNull,
-        canceledAt: dateOrNull,
-      }
-    ),
     indexes: [
-      { key: { brokerageId: 1, status: 1 }, name: "brokerage_status" },
-      {
-        // No máximo UM plano ativo por corretora
-        key: { brokerageId: 1 },
-        name: "one_active_plan_per_brokerage",
-        unique: true,
-        partialFilterExpression: { status: "active" },
-      },
+      { key: { taxId: 1 }, name: "unique_tax_id", unique: true },
+      // o login procura a corretora pelo e-mail do usuário embutido
+      { key: { "users.email": 1 }, name: "unique_user_email", unique: true },
     ],
   },
 
   {
-    // Usuários do painel (dono, admin, atendente)
-    name: "users",
-    validator: document(["name", "email", "phone", "memberships", "createdAt"], {
-      name: string,
-      email: pattern(EMAIL),
-      phone: pattern(E164_PHONE),
-      memberships: {
-        bsonType: "array",
-        minItems: 1,
-        items: subdocument(["brokerageId", "role", "joinedAt"], {
-          brokerageId: objectId,
-          role: oneOf("owner", "admin", "agent"),
-          joinedAt: date,
-        }),
-      },
-      createdAt: date,
-    }),
-    indexes: [
-      { key: { email: 1 }, name: "unique_email", unique: true },
-      { key: { "memberships.brokerageId": 1 }, name: "membership_brokerage" },
-    ],
-  },
-
-  {
-    // Conexão de cada corretora com cada seguradora
-    name: "insurers",
-    validator: document(
-      ["brokerageId", "insurerName", "status", "capabilities", "connectedAt", "lastSyncAt"],
-      {
-        brokerageId: objectId,
-        insurerName: string,
-        status: oneOf("connected", "disconnected", "error"),
-        capabilities: {
-          bsonType: "array",
-          uniqueItems: true,
-          items: oneOf("bank_slip_copy", "policy_lookup", "claim_status", "roadside_assistance"),
-        },
-        connectedAt: date,
-        lastSyncAt: dateOrNull,
-        lastError: string,
-      }
-    ),
-    indexes: [
-      {
-        key: { brokerageId: 1, insurerName: 1 },
-        name: "one_connection_per_insurer",
-        unique: true,
-      },
-    ],
-  },
-
-  {
-    // Clientes finais que falam com a corretora pelo WhatsApp
     name: "customers",
-    validator: document(["brokerageId", "name", "whatsappNumber", "labelIds", "createdAt"], {
+    validator: document(["brokerageId", "name", "whatsappNumber", "labels", "createdAt"], {
       brokerageId: objectId,
       name: string,
       whatsappNumber: pattern(E164_PHONE),
       taxId: pattern("^[0-9]{11}$"), // CPF só com números
       email: pattern(EMAIL),
-      labelIds: { bsonType: "array", uniqueItems: true, items: objectId },
+      // cópia do rótulo (id, nome e cor) para mostrar sem precisar buscar a corretora
+      labels: arrayOf(
+        subdocument(["labelId", "name", "color"], {
+          labelId: objectId,
+          name: string,
+          color: pattern(HEX_COLOR),
+        })
+      ),
       createdAt: date,
     }),
     indexes: [
@@ -178,26 +215,12 @@ export const collections = [
   },
 
   {
-    // Rótulos para organizar os clientes
-    name: "labels",
-    validator: document(["brokerageId", "name", "color", "createdAt"], {
-      brokerageId: objectId,
-      name: string,
-      color: pattern("^#[0-9A-Fa-f]{6}$"),
-      createdAt: date,
-    }),
-    indexes: [
-      { key: { brokerageId: 1, name: 1 }, name: "unique_label_per_brokerage", unique: true },
-    ],
-  },
-
-  {
     // Consumo de tudo (IA + mensagens) com o preço de cada.
     // Regras de preço:
     //   IA:        totalPrice = quantity / 1.000.000 x unitPrice  (unitPrice é por 1 milhão de tokens)
     //   Mensagens: totalPrice = quantity x unitPrice              (unitPrice é por mensagem)
     //   quantity = includedQuantity (franquia do plano) + overageQuantity (excedente)
-    //   overagePrice = preço só do excedente, que é descontado da carteira (wallet)
+    //   overagePrice = preço só do excedente, que é descontado da carteira
     name: "usage",
     validator: {
       ...document(
@@ -220,7 +243,7 @@ export const collections = [
           usedAt: date,
         }
       ),
-      // A unidade tem que combinar com o tipo, e o excedente + franquia tem que dar a quantidade
+      // A unidade tem que combinar com o tipo, e franquia + excedente tem que dar a quantidade
       $and: [
         {
           $or: [
@@ -237,51 +260,8 @@ export const collections = [
     },
     indexes: [{ key: { brokerageId: 1, type: 1, usedAt: 1 }, name: "brokerage_type_date" }],
   },
-
-  {
-    // Carteira de cada corretora: saldo e limite de negativado
-    name: "wallet",
-    validator: document(
-      ["brokerageId", "balance", "overdraftLimit", "currency", "status", "updatedAt"],
-      {
-        brokerageId: objectId,
-        balance: money, // pode ficar negativo, até o overdraftLimit
-        overdraftLimit: money, // quanto a corretora pode ficar negativa
-        currency: oneOf("BRL"),
-        status: oneOf("ok", "negative", "blocked"),
-        updatedAt: date,
-      }
-    ),
-    indexes: [{ key: { brokerageId: 1 }, name: "one_wallet_per_brokerage", unique: true }],
-  },
-
-  {
-    // Todas as faturas: mensalidade do plano e recarga da carteira
-    name: "invoices",
-    validator: {
-      ...document(
-        [
-          "brokerageId", "type", "description", "amount", "paymentMethod", "status",
-          "dueDate", "paidAt", "createdAt",
-        ],
-        {
-          brokerageId: objectId,
-          type: oneOf("plan", "wallet_top_up"),
-          planId: objectId, // só quando type = "plan"
-          description: string,
-          amount: money,
-          paymentMethod: oneOf("pix", "boleto", "credit_card"),
-          status: oneOf("pending", "paid", "overdue", "canceled"),
-          dueDate: date,
-          paidAt: dateOrNull,
-          createdAt: date,
-        }
-      ),
-      $or: [
-        { type: "plan", planId: { $exists: true } },
-        { type: "wallet_top_up", planId: { $exists: false } },
-      ],
-    },
-    indexes: [{ key: { brokerageId: 1, status: 1, dueDate: 1 }, name: "brokerage_status_due" }],
-  },
 ];
+
+// Coleções da primeira versão (9 coleções) que agora estão embutidas em brokerages.
+// O setup --reset apaga se ainda existirem.
+export const LEGACY_COLLECTIONS = ["plans", "users", "insurers", "labels", "wallet", "invoices"];

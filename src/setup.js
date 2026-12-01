@@ -1,23 +1,30 @@
-// Cria o banco "kivo", as 9 coleções (com validação e índices) e insere os documentos de exemplo.
+// Cria o banco "kivo", as 3 coleções (com validação e índices) e insere os documentos de exemplo.
 //
 //   npm run setup        -> cria o que falta; coleções que já têm dados não são mexidas
-//   npm run setup:reset  -> apaga as 9 coleções e cria tudo de novo
-import { pathToFileURL } from "node:url";
-import { MongoClient } from "mongodb";
-import { collections } from "./collections.js";
+//   npm run setup:reset  -> apaga as coleções (inclusive as 9 da versão antiga) e cria tudo de novo
+import { collections, LEGACY_COLLECTIONS } from "./collections.js";
 import { buildSeedData } from "./seed-data.js";
-import { requireMongoUri } from "./config.js";
+import { connectMongo, isMain } from "./config.js";
+import { runCli } from "./errors.js";
 
-export async function setupDatabase(db, { reset = false } = {}) {
+export async function setupDatabase(db, { reset = false, log = () => {} } = {}) {
   const existing = new Set(
     (await db.listCollections({}, { nameOnly: true }).toArray()).map((c) => c.name)
   );
 
   if (reset) {
-    for (const { name } of collections) {
-      if (existing.has(name)) await db.collection(name).drop();
+    for (const name of [...collections.map((c) => c.name), ...LEGACY_COLLECTIONS]) {
+      if (existing.has(name)) {
+        await db.collection(name).drop();
+        log(`  apagada: ${name}`);
+      }
     }
     existing.clear();
+  } else {
+    const legacy = LEGACY_COLLECTIONS.filter((name) => existing.has(name));
+    if (legacy.length > 0) {
+      log(`  aviso: ainda existem coleções da versão antiga (${legacy.join(", ")}). Rode "npm run setup:reset".`);
+    }
   }
 
   // 1) Coleções + regras de validação + índices
@@ -28,6 +35,7 @@ export async function setupDatabase(db, { reset = false } = {}) {
         validationLevel: "strict", // vale para inserir e para alterar
         validationAction: "error", // documento fora da regra é recusado
       });
+      log(`  criada: ${name}`);
     }
     await db.collection(name).createIndexes(indexes);
   }
@@ -47,12 +55,11 @@ export async function setupDatabase(db, { reset = false } = {}) {
 
 async function main() {
   const reset = process.argv.includes("--reset");
-  const client = new MongoClient(requireMongoUri());
+  const client = await connectMongo();
   try {
-    await client.connect();
     const db = client.db(); // banco definido na connection string
     console.log(`Conectado. Preparando o banco "${db.databaseName}"${reset ? " (reset)" : ""}...`);
-    const summary = await setupDatabase(db, { reset });
+    const summary = await setupDatabase(db, { reset, log: console.log });
     console.table(summary);
     console.log("Pronto! Confira no Atlas em Database -> Browse Collections.");
   } finally {
@@ -60,9 +67,4 @@ async function main() {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((error) => {
-    console.error("Falhou:", error.message);
-    process.exit(1);
-  });
-}
+if (isMain(import.meta.url)) runCli(main);

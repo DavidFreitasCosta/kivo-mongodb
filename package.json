@@ -10,9 +10,15 @@
   "scripts": {
     "setup": "node --env-file-if-exists=.env src/setup.js",
     "setup:reset": "node --env-file-if-exists=.env src/setup.js --reset",
-    "queries": "node --env-file-if-exists=.env src/queries.js"
+    "a2": "node --env-file-if-exists=.env src/a2.js",
+    "a3": "node --env-file-if-exists=.env src/a3.js",
+    "test": "node --env-file-if-exists=.env --test \"test/*.test.js\""
   },
   "dependencies": {
-    "mongodb": "^7.8.0"
+    "mongodb": "^7.8.0",
+    "redis": "^6.4.0"
+  },
+  "devDependencies": {
+    "mongodb-memory-server": "^11.3.0"
   }
 }
