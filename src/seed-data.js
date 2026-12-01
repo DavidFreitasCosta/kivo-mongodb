@@ -1,23 +1,23 @@
-// Documentos de exemplo: 3 corretoras fictícias (com plano, usuários, seguradoras, rótulos,
-// carteira e faturas embutidos), seus clientes e o consumo de IA e mensagens.
-// Todos os dados (CNPJ, CPF, telefones, e-mails, senhas) são inventados.
+// Sample documents: 3 fictitious brokerages (with plan, users, insurers, labels,
+// wallet and invoices embedded), their customers and their AI and message consumption.
+// All data (CNPJ, CPF, phones, e-mails, passwords) is made up.
 import { Decimal128, ObjectId } from "mongodb";
 import { hashPassword } from "./config.js";
 
-// Senha de todos os usuários de exemplo (só para a demonstração do login)
+// Password of every sample user (for the login demo only)
 export const DEMO_PASSWORD = "Demo#2026";
 
 const brl = (value) => Decimal128.fromString(value);
 const at = (iso) => new Date(iso);
 
-// Preços de exemplo (ilustrativos)
+// Sample prices (illustrative)
 export const PRICES = {
-  ai_tokens: "25.00", // R$ por 1 milhão de tokens
-  message_sent: "0.08", // R$ por mensagem enviada
-  message_received: "0.02", // R$ por mensagem recebida
+  ai_tokens: "25.00", // R$ per 1 million tokens
+  message_sent: "0.08", // R$ per sent message
+  message_received: "0.02", // R$ per received message
 };
 
-// Calcula o preço com 2 casas, em centavos inteiros, para não errar arredondamento
+// Computes the price with 2 decimals, in whole cents, to avoid rounding errors
 function price(type, quantity) {
   const unitCents = Math.round(Number(PRICES[type]) * 100);
   const cents = type === "ai_tokens" ? Math.round((quantity / 1_000_000) * unitCents) : quantity * unitCents;
@@ -78,7 +78,7 @@ export function buildSeedData() {
   const cerradoLabels = { vip: label("VIP", "#FFB224") };
   const ipeLabels = { newCustomer: label("New customer", "#30A46C") };
 
-  // ---------- Corretoras (com tudo embutido) ----------
+  // ---------- Brokerages (with everything embedded) ----------
   const brokerages = [
     {
       _id: horizonte,
@@ -92,7 +92,7 @@ export function buildSeedData() {
       },
       contact: { email: "contact@horizonte.example", phone: "+553432100000", whatsapp: "+5534999990000" },
       status: "active",
-      // começou no Starter e mudou para o Pro
+      // started on Starter and moved to Pro
       plan: { ...PLANS.pro, startedAt: at("2026-10-01T00:00:00Z"), renewsAt: at("2026-12-01T00:00:00Z") },
       planHistory: [
         { planName: "starter", monthlyPrice: PLANS.starter.monthlyPrice, startedAt: at("2026-09-01T10:00:00Z"), endedAt: at("2026-09-30T23:59:59Z") },
@@ -114,7 +114,7 @@ export function buildSeedData() {
         },
       ],
       labels: Object.values(horizonteLabels),
-      // 200,00 de recarga - 2,58 de excedente = 197,42
+      // 200.00 top-up - 2.58 overage = 197.42
       wallet: {
         balance: brl("197.42"), overdraftLimit: brl("50.00"), currency: "BRL", status: "ok",
         updatedAt: at("2026-10-29T18:20:06Z"),
@@ -154,7 +154,7 @@ export function buildSeedData() {
         },
       ],
       labels: Object.values(cerradoLabels),
-      // 10,00 de recarga - 13,87 de excedente = -3,87 (negativada, dentro do limite de 30,00)
+      // 10.00 top-up - 13.87 overage = -3.87 (negative, within the 30.00 limit)
       wallet: {
         balance: brl("-3.87"), overdraftLimit: brl("30.00"), currency: "BRL", status: "negative",
         updatedAt: at("2026-10-30T09:05:11Z"),
@@ -196,7 +196,7 @@ export function buildSeedData() {
         },
       ],
       labels: Object.values(ipeLabels),
-      // 50,00 de recarga - 0,00 de excedente = 50,00
+      // 50.00 top-up - 0.00 overage = 50.00
       wallet: {
         balance: brl("50.00"), overdraftLimit: brl("100.00"), currency: "BRL", status: "ok",
         updatedAt: at("2026-09-15T12:05:00Z"),
@@ -211,7 +211,7 @@ export function buildSeedData() {
     },
   ];
 
-  // ---------- Clientes ----------
+  // ---------- Customers ----------
   const joao = new ObjectId();
   const maria = new ObjectId();
   const pedro = new ObjectId();
@@ -225,31 +225,31 @@ export function buildSeedData() {
     { _id: fernanda, brokerageId: ipe, name: "Fernanda Dias", whatsappNumber: "+5562966665555", email: "fernanda.dias@mail.example", labels: [], createdAt: at("2026-10-08T11:30:00Z") },
   ];
 
-  // ---------- Consumo (IA + mensagens) ----------
+  // ---------- Consumption (AI + messages) ----------
   const usageDocs = [
-    // Horizonte, outubro: dentro da franquia...
+    // Horizonte, October: within the allowance...
     usage({ brokerageId: horizonte, customerId: joao, type: "message_received", quantity: 1, includedQuantity: 1, usedAt: "2026-10-05T12:00:00Z" }),
     usage({ brokerageId: horizonte, customerId: joao, type: "ai_tokens", quantity: 12_400, includedQuantity: 12_400, usedAt: "2026-10-05T12:00:03Z" }),
     usage({ brokerageId: horizonte, customerId: joao, type: "message_sent", quantity: 1, includedQuantity: 1, usedAt: "2026-10-05T12:00:04Z" }),
-    // ...e a franquia de IA acabou no meio desta resposta (50 mil na franquia, 100 mil de excedente)
+    // ...and the AI allowance ran out in the middle of this reply (50k included, 100k overage)
     usage({ brokerageId: horizonte, customerId: maria, type: "message_received", quantity: 1, includedQuantity: 1, usedAt: "2026-10-29T18:20:00Z" }),
     usage({ brokerageId: horizonte, customerId: maria, type: "ai_tokens", quantity: 150_000, includedQuantity: 50_000, usedAt: "2026-10-29T18:20:05Z" }),
     usage({ brokerageId: horizonte, customerId: maria, type: "message_sent", quantity: 1, includedQuantity: 0, usedAt: "2026-10-29T18:20:06Z" }),
-    // Horizonte, novembro (franquia nova)
+    // Horizonte, November (new allowance)
     usage({ brokerageId: horizonte, customerId: joao, type: "ai_tokens", quantity: 80_000, includedQuantity: 80_000, usedAt: "2026-11-10T09:00:00Z" }),
     usage({ brokerageId: horizonte, customerId: joao, type: "message_sent", quantity: 1, includedQuantity: 1, usedAt: "2026-11-10T09:00:02Z" }),
-    // Cerrado, outubro: a franquia de IA e a de mensagens já acabaram, tudo é excedente
+    // Cerrado, October: AI and message allowances are used up, everything is overage
     usage({ brokerageId: cerrado, customerId: pedro, type: "message_received", quantity: 2, includedQuantity: 0, usedAt: "2026-10-30T09:00:00Z" }),
     usage({ brokerageId: cerrado, customerId: pedro, type: "ai_tokens", quantity: 300_000, includedQuantity: 0, usedAt: "2026-10-30T09:00:04Z" }),
     usage({ brokerageId: cerrado, customerId: pedro, type: "ai_tokens", quantity: 250_000, includedQuantity: 0, usedAt: "2026-10-30T09:05:10Z" }),
     usage({ brokerageId: cerrado, customerId: pedro, type: "message_sent", quantity: 1, includedQuantity: 0, usedAt: "2026-10-30T09:05:11Z" }),
-    // Ipe, outubro: plano grande, tudo dentro da franquia
+    // Ipe, October: big plan, everything within the allowance
     usage({ brokerageId: ipe, customerId: lucas, type: "message_received", quantity: 3, includedQuantity: 3, usedAt: "2026-10-12T14:00:00Z" }),
     usage({ brokerageId: ipe, customerId: lucas, type: "ai_tokens", quantity: 400_000, includedQuantity: 400_000, usedAt: "2026-10-12T14:00:05Z" }),
     usage({ brokerageId: ipe, customerId: lucas, type: "message_sent", quantity: 3, includedQuantity: 3, usedAt: "2026-10-12T14:00:06Z" }),
     usage({ brokerageId: ipe, customerId: fernanda, type: "ai_tokens", quantity: 600_000, includedQuantity: 600_000, usedAt: "2026-10-20T16:30:00Z" }),
     usage({ brokerageId: ipe, customerId: fernanda, type: "message_sent", quantity: 2, includedQuantity: 2, usedAt: "2026-10-20T16:30:02Z" }),
-    // Cerrado e Ipe, novembro: franquia nova, tudo dentro dela
+    // Cerrado and Ipe, November: new allowance, everything within it
     usage({ brokerageId: cerrado, customerId: pedro, type: "ai_tokens", quantity: 100_000, includedQuantity: 100_000, usedAt: "2026-11-12T10:00:00Z" }),
     usage({ brokerageId: cerrado, customerId: pedro, type: "message_sent", quantity: 1, includedQuantity: 1, usedAt: "2026-11-12T10:00:02Z" }),
     usage({ brokerageId: ipe, customerId: fernanda, type: "ai_tokens", quantity: 900_000, includedQuantity: 900_000, usedAt: "2026-11-18T15:00:00Z" }),

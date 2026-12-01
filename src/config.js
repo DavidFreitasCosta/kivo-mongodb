@@ -1,9 +1,9 @@
-// Peças usadas por todos os comandos (setup, a2, a3):
-//   1. configuração (.env) e conexão com o MongoDB
-//   2. tratamento de erros
-//   3. conexão com o Redis
-//   4. senhas (hash scrypt)
-//   5. exibição no terminal (R$, tabelas, gráfico de barras)
+// Shared pieces used by every command (setup, reports, login-stats):
+//   1. configuration (.env) and the MongoDB connection
+//   2. error handling
+//   3. the Redis connection
+//   4. passwords (scrypt hash)
+//   5. terminal output (R$, tables, bar chart)
 import dns from "node:dns";
 import { randomBytes, scrypt as scryptCallback, scryptSync, timingSafeEqual } from "node:crypto";
 import { pathToFileURL } from "node:url";
@@ -12,14 +12,14 @@ import { MongoClient } from "mongodb";
 import { createClient } from "redis";
 
 // ============================================================================================
-// 1. Configuração e MongoDB
+// 1. Configuration and MongoDB
 // ============================================================================================
-// Configurações e conexões.
-// As URLs vêm do arquivo .env (carregado pelo Node com --env-file-if-exists).
-// O nome do banco vem dentro da própria connection string (ex.: ...mongodb.net/kivo).
+// Settings and connections.
+// The URLs come from the .env file (loaded by Node with --env-file-if-exists).
+// The database name is part of the connection string itself (e.g. ...mongodb.net/kivo).
 
-// Em algumas redes (empresa/VPN) o DNS local recusa a consulta SRV que o endereço
-// "mongodb+srv://" do Atlas precisa. Usar DNS públicos primeiro evita esse erro.
+// On some networks (corporate/VPN) the local DNS refuses the SRV lookup that Atlas's
+// "mongodb+srv://" address needs. Trying public DNS servers first avoids that error.
 dns.setServers(["8.8.8.8", "1.1.1.1", ...dns.getServers()]);
 
 function requireEnv(name, hint) {
@@ -36,29 +36,29 @@ export function requireRedisUrl() {
   return requireEnv("REDIS_URL", "Cole a URL do Redis Cloud: REDIS_URL=redis://default:SENHA@HOST:PORTA");
 }
 
-// Conecta no MongoDB e desiste em 10 s (em vez de ficar travado) se não achar o servidor.
+// Connects to MongoDB and gives up after 10 s (instead of hanging) if the server can't be reached.
 export async function connectMongo(uri = requireMongoUri()) {
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 10_000 });
   await client.connect();
   return client;
 }
 
-// true quando o arquivo foi executado direto (node src/arquivo.js), e não importado por outro
+// true when the file was run directly (node src/file.js), not imported by another one
 export function isMain(moduleUrl) {
   return Boolean(process.argv[1]) && moduleUrl === pathToFileURL(process.argv[1]).href;
 }
 
 // ============================================================================================
-// 2. Tratamento de erros
+// 2. Error handling
 // ============================================================================================
-// Tratamento de erros do projeto.
+// Project error handling.
 //
-// AppError  -> erro "esperado" do nosso sistema (entrada inválida, senha errada, conta bloqueada...),
-//              com um código fixo (para o programa decidir o que fazer) e uma mensagem em português.
-// explainError -> transforma QUALQUER erro (nosso, do MongoDB, do Redis, de rede) numa frase que dá
-//                 para entender e diz o que fazer.
-// runCli    -> roda um comando de terminal com try/catch: se algo der errado, mostra a explicação
-//              e termina com código de saída 1 (sinal de falha para quem chamou).
+// AppError  -> an "expected" error of our system (invalid input, wrong password, locked account...),
+//              with a fixed code (so the program can decide what to do) and a Portuguese message.
+// explainError -> turns ANY error (ours, MongoDB's, Redis's, network) into a sentence that is easy
+//                 to understand and says what to do.
+// runCli    -> runs a terminal command inside try/catch: if something fails, prints the explanation
+//              and exits with code 1 (the failure signal for the caller).
 
 export class AppError extends Error {
   constructor(code, message, details = undefined) {
@@ -69,8 +69,8 @@ export class AppError extends Error {
   }
 }
 
-// Lê o "errInfo" que o MongoDB devolve quando um documento não passa no $jsonSchema
-// e lista quais campos falharam.
+// Reads the "errInfo" MongoDB returns when a document fails the $jsonSchema
+// and lists which fields failed.
 export function describeValidationFailure(errInfo) {
   const problems = [];
 
@@ -161,31 +161,31 @@ export async function runCli(main) {
 // ============================================================================================
 // 3. Redis
 // ============================================================================================
-// Conexão com o Redis (Redis Cloud).
-// O Redis é um banco que guarda tudo na memória RAM: muito rápido, ideal para cache e contadores.
+// Redis connection (Redis Cloud).
+// Redis keeps everything in RAM: very fast, ideal for caches and counters.
 
 export async function connectRedis(url = requireRedisUrl()) {
   const client = createClient({
     url,
     socket: {
-      connectTimeout: 5_000, // desiste de conectar em 5 s
-      // tenta reconectar no máximo 3 vezes (0,2 s, 0,4 s, 0,6 s) e depois desiste
+      connectTimeout: 5_000, // give up connecting after 5 s
+      // retry at most 3 times (0.2 s, 0.4 s, 0.6 s), then give up
       reconnectStrategy: (retries, cause) => (retries >= 3 ? cause : (retries + 1) * 200),
     },
   });
-  // Sem esse "ouvinte", um erro de rede derrubaria o programa inteiro.
-  // Os erros continuam chegando em cada comando, onde são tratados.
+  // Without this listener, a network error would crash the whole program.
+  // Errors still reach each command, where they are handled.
   client.on("error", () => {});
   await client.connect();
   return client;
 }
 
-// Confere se este Redis tem Bloom Filter e Count-min sketch (Redis 8 / Redis Stack têm)
+// Checks that this Redis has Bloom Filter and Count-min sketch (Redis 8 / Redis Stack do)
 export async function checkProbabilisticSupport(client) {
   try {
     await client.bf.exists("kivo:probe:bf", "probe");
     await client.sendCommand(["CMS.INFO", "kivo:probe:cms"]).catch((error) => {
-      // "chave não existe" é ok (o comando existe); "unknown command" não é
+      // "key does not exist" is fine (the command exists); "unknown command" is not
       if (/unknown command/i.test(error.message)) throw error;
     });
   } catch (error) {
@@ -198,7 +198,7 @@ export async function checkProbabilisticSupport(client) {
   }
 }
 
-// Apaga todas as chaves que começam com um prefixo (ex.: "kivo:demo:")
+// Deletes every key that starts with a prefix (e.g. "kivo:demo:")
 export async function deleteByPrefix(client, prefix) {
   let deleted = 0;
   for await (const batch of client.scanIterator({ MATCH: `${prefix}*`, COUNT: 200 })) {
@@ -209,17 +209,17 @@ export async function deleteByPrefix(client, prefix) {
 }
 
 // ============================================================================================
-// 4. Senhas
+// 4. Passwords
 // ============================================================================================
-// Senhas nunca são guardadas como texto: guardamos um "hash" (uma impressão digital da senha).
-// Usamos o scrypt do próprio Node: lento de propósito, para dificultar quem tenta adivinhar senhas.
-// Formato guardado: scrypt$<sal em hex>$<hash em hex>
+// Passwords are never stored as text: we store a "hash" (a fingerprint of the password).
+// We use Node's built-in scrypt: slow on purpose, to make guessing passwords harder.
+// Stored format: scrypt$<salt in hex>$<hash in hex>
 
 const scrypt = promisify(scryptCallback);
 const KEY_LENGTH = 32;
 
 export function hashPassword(password) {
-  const salt = randomBytes(16); // "sal": deixa o hash diferente mesmo para senhas iguais
+  const salt = randomBytes(16); // "salt": makes the hash different even for equal passwords
   const hash = scryptSync(password, salt, KEY_LENGTH);
   return `scrypt$${salt.toString("hex")}$${hash.toString("hex")}`;
 }
@@ -229,14 +229,14 @@ export async function verifyPassword(password, storedHash) {
   if (algorithm !== "scrypt" || !saltHex || !hashHex) return false;
   const expected = Buffer.from(hashHex, "hex");
   const actual = await scrypt(String(password), Buffer.from(saltHex, "hex"), expected.length);
-  // Compara em tempo constante: não deixa "vazar" pelo tempo de resposta quantas letras acertou
+  // Constant-time comparison: response time does not leak how many characters matched
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
 // ============================================================================================
-// 5. Exibição no terminal
+// 5. Terminal output
 // ============================================================================================
-// Ajudantes para mostrar resultados no terminal de um jeito fácil de ler.
+// Helpers to print results in the terminal in an easy-to-read way.
 
 const BRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const NUMBER = new Intl.NumberFormat("pt-BR");
@@ -249,7 +249,7 @@ export function toNumber(value) {
 export const money = (value) => BRL.format(toNumber(value));
 export const number = (value) => NUMBER.format(toNumber(value));
 
-// Converte tipos do MongoDB (Decimal128, Date, ObjectId) em texto simples, em qualquer profundidade
+// Converts MongoDB types (Decimal128, Date, ObjectId) into plain text, at any depth
 export function toPlain(value) {
   if (value === null || value === undefined) return value;
   if (value instanceof Date) return value.toISOString().slice(0, 10);
@@ -262,7 +262,7 @@ export function toPlain(value) {
   return value;
 }
 
-// Gráfico de barras em texto: uma linha por item, barra proporcional ao maior valor
+// Text bar chart: one line per item, bar proportional to the largest value
 export function barChart(rows, { label, value, format = number, width = 30 }) {
   const values = rows.map((row) => toNumber(value(row)));
   const max = Math.max(...values, 0);

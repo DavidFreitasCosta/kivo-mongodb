@@ -1,7 +1,7 @@
-// A3 — demonstração do Redis: cache de login + estatísticas probabilísticas.
+// A3 — Redis demo: login cache + probabilistic statistics.
 //
-//   npm run a3               -> demonstração completa (precisa de REDIS_URL e MONGODB_URI no .env)
-//   npm run a3 -- --sem-redis -> mostra o login funcionando SEM Redis (degradação suave)
+//   npm run login-stats               -> full demo (needs REDIS_URL and MONGODB_URI in .env)
+//   npm run login-stats -- --sem-redis -> shows login working WITHOUT Redis (graceful degradation)
 import { randomBytes } from "node:crypto";
 import {
   AppError, checkProbabilisticSupport, connectMongo, connectRedis, deleteByPrefix, explainError, hashPassword,
@@ -10,29 +10,29 @@ import {
 import { DEMO_PASSWORD } from "./seed-data.js";
 
 // ============================================================================================
-// Estatísticas (stats)
+// Statistics (stats)
 // ============================================================================================
-// A3 — Estatísticas de uso com estruturas de dados PROBABILÍSTICAS no Redis.
+// A3 — Usage statistics with PROBABILISTIC data structures in Redis.
 //
-// "Probabilística" = responde com uma margem de erro pequena e conhecida, em troca de gastar
-// MUITO menos memória do que guardar tudo.
+// "Probabilistic" = answers with a small, known error margin, in exchange for using
+// FAR less memory than storing everything.
 //
 //   HyperLogLog (PFADD / PFCOUNT / PFMERGE)
-//     Conta quantos itens DIFERENTES apareceram (usuários únicos por dia, clientes únicos).
-//     Usa no máximo ~12 KB por contador, não importa se são 100 ou 100 milhões; erro ~0,81%.
+//     Counts how many DISTINCT items appeared (unique users per day, unique customers).
+//     Uses at most ~12 KB per counter, whether 100 or 100 million items; error ~0.81%.
 //
 //   Count-min sketch (CMS.INITBYPROB / CMS.INCRBY / CMS.QUERY)
-//     Conta QUANTAS VEZES cada coisa aconteceu (quantos logins, quantas 2ª vias...).
-//     Pode errar para MAIS (nunca para menos), dentro do erro configurado.
+//     Counts HOW MANY TIMES each thing happened (logins, bank slip copies...).
+//     May overcount (never undercount), within the configured error.
 //
 //   Bloom Filter (BF.RESERVE / BF.MADD / BF.EXISTS)
-//     Responde "esse item já apareceu?". "Não" é certeza; "sim" pode ser falso positivo (~1%).
-//     Aqui: "esse WhatsApp já é cliente de alguma corretora?" (o de e-mails fica no auth.js).
+//     Answers "has this item been seen?". "No" is certain; "yes" may be a false positive (~1%).
+//     Here: "is this WhatsApp number already a customer?" (the e-mail filter is in the login section).
 
-export const DAY_TTL_SECONDS = 40 * 24 * 3600; // estatística diária fica guardada 40 dias
-export const CMS_ERROR = 0.001; // erro de até 0,1% do total de eventos do dia
-export const CMS_PROBABILITY = 0.01; // com 99% de confiança
-export const BF_ERROR_RATE = 0.01; // 1% de falso positivo
+export const DAY_TTL_SECONDS = 40 * 24 * 3600; // daily statistics are kept for 40 days
+export const CMS_ERROR = 0.001; // error up to 0.1% of the day's total events
+export const CMS_PROBABILITY = 0.01; // with 99% confidence
+export const BF_ERROR_RATE = 0.01; // 1% false positives
 
 export const dayKey = (date = new Date()) => date.toISOString().slice(0, 10);
 
@@ -48,7 +48,7 @@ export function createStatsService({ redis, prefix = "kivo:", warn = () => {} })
     if (!redis) throw new AppError("REDIS_UNAVAILABLE", "As estatísticas precisam do Redis, que não está conectado.");
   }
 
-  // Gravar estatística nunca pode derrubar o login: se o Redis falhar, só avisa
+  // Recording statistics must never break login: if Redis fails, just warn
   async function safeRecord(operation) {
     if (!redis) return false;
     try {
@@ -60,14 +60,14 @@ export function createStatsService({ redis, prefix = "kivo:", warn = () => {} })
     }
   }
 
-  // Cria o Count-min sketch do dia na primeira vez que for usado
+  // Creates the day's Count-min sketch the first time it is used
   async function ensureSketch(key) {
     if (await redis.exists(key)) return;
     try {
       await redis.cms.initByProb(key, CMS_ERROR, CMS_PROBABILITY);
       await redis.expire(key, DAY_TTL_SECONDS);
     } catch (error) {
-      if (!/exists/i.test(error.message)) throw error; // outro processo criou ao mesmo tempo: ok
+      if (!/exists/i.test(error.message)) throw error; // another process created it at the same time: fine
     }
   }
 
@@ -101,13 +101,13 @@ export function createStatsService({ redis, prefix = "kivo:", warn = () => {} })
       });
     },
 
-    // Usuários únicos num dia
+    // Unique users in a day
     async activeUsers(day) {
       requireRedis();
       return redis.pfCount(keys.activeUsers(day));
     },
 
-    // Usuários únicos num período: PFMERGE junta os contadores diários num só (sem contar repetido)
+    // Unique users over a period: PFMERGE combines the daily counters into one (no double counting)
     async activeUsersInPeriod(days) {
       requireRedis();
       if (days.length === 0) return 0;
@@ -117,7 +117,7 @@ export function createStatsService({ redis, prefix = "kivo:", warn = () => {} })
       return redis.pfCount(destination);
     },
 
-    // Quantas vezes cada evento aconteceu no dia, do mais frequente para o menos frequente
+    // How many times each event happened in the day, most frequent first
     async eventCounts(day, events) {
       requireRedis();
       const key = keys.events(day);
@@ -126,7 +126,7 @@ export function createStatsService({ redis, prefix = "kivo:", warn = () => {} })
       return events.map((event, i) => ({ event, count: Number(counts[i]) })).sort((a, b) => b.count - a.count);
     },
 
-    // Bloom Filter com o WhatsApp de todos os clientes (lido do MongoDB)
+    // Bloom Filter with every customer's WhatsApp number (read from MongoDB)
     async rebuildCustomerFilter(db) {
       requireRedis();
       const numbers = (await db.collection("customers").find({}, { projection: { whatsappNumber: 1 } }).toArray()).map(
@@ -139,7 +139,7 @@ export function createStatsService({ redis, prefix = "kivo:", warn = () => {} })
       return numbers.length;
     },
 
-    // "Esse número já é cliente?" -> false = certeza que não; true = provavelmente sim
+    // "Is this number already a customer?" -> false = definitely not; true = probably yes
     async isKnownCustomer(whatsappNumber) {
       requireRedis();
       return Boolean(await redis.bf.exists(keys.customersFilter(), whatsappNumber));
@@ -148,21 +148,21 @@ export function createStatsService({ redis, prefix = "kivo:", warn = () => {} })
 }
 
 // ============================================================================================
-// Login com cache (auth)
+// Login with cache (auth)
 // ============================================================================================
-// A3 — Login de usuário com cache no Redis.
+// A3 — User login with a Redis cache.
 //
-// Fluxo do login (padrão "cache-aside": olha o cache primeiro, e só vai no banco se não achar):
-//   1. confere o formato do e-mail e se a senha foi informada
-//   2. a conta está bloqueada por excesso de tentativas?        -> Redis: login:fail:<email>
-//   3. Bloom Filter: esse e-mail existe?  ("não" = certeza)      -> Redis: bf:users:emails
-//   4. dados do usuário no cache?                               -> Redis: cache:user:<email> (15 min)
-//      se não: busca no MongoDB (brokerages.users) e guarda no cache
-//   5. confere a senha (scrypt)
-//   6. cria a sessão                                            -> Redis: session:<token> (12 h)
+// Login flow ("cache-aside" pattern: check the cache first, go to the database only on a miss):
+//   1. check the e-mail format and that a password was given
+//   2. is the account locked after too many attempts?            -> Redis: login:fail:<email>
+//   3. Bloom Filter: does this e-mail exist? ("no" = certain)    -> Redis: bf:users:emails
+//   4. user data in the cache?                                   -> Redis: cache:user:<email> (15 min)
+//      if not: load it from MongoDB (brokerages.users) and cache it
+//   5. check the password (scrypt)
+//   6. create the session                                        -> Redis: session:<token> (12 h)
 //
-// Se o Redis cair, o login CONTINUA funcionando direto pelo MongoDB (só fica mais lento),
-// e a sessão vai para a memória do programa. É a "degradação suave".
+// If Redis goes down, login KEEPS working straight from MongoDB (just slower),
+// and the session is kept in the program's memory. This is "graceful degradation".
 
 export const USER_CACHE_TTL_SECONDS = 15 * 60;
 export const SESSION_TTL_SECONDS = 12 * 3600;
@@ -178,7 +178,7 @@ export function normalizeEmail(email) {
   return normalized;
 }
 
-// Mensagem igual para "e-mail não existe" e "senha errada": não revela quais e-mails existem
+// Same message for "unknown e-mail" and "wrong password": does not reveal which e-mails exist
 function invalidCredentials(reason, extra = {}) {
   return new AppError("INVALID_CREDENTIALS", "E-mail ou senha incorretos.", { reason, ...extra });
 }
@@ -190,10 +190,10 @@ export function createAuthService({ db, redis, stats, prefix = "kivo:", warn = (
     session: (token) => `${prefix}session:${token}`,
     failures: (email) => `${prefix}login:fail:${email}`,
   };
-  const memorySessions = new Map(); // só usado se o Redis estiver fora do ar
+  const memorySessions = new Map(); // only used when Redis is down
   let warnedRedisDown = false;
 
-  // Executa um comando no Redis; se o Redis não existir ou falhar, devolve o valor reserva
+  // Runs a Redis command; if Redis is missing or fails, returns the fallback value
   async function safeRedis(operation, fallback) {
     if (!redis) return fallback;
     try {
@@ -207,14 +207,14 @@ export function createAuthService({ db, redis, stats, prefix = "kivo:", warn = (
     }
   }
 
-  // Busca o usuário dentro do array users das corretoras. "users.$" traz só o usuário que bateu.
+  // Finds the user inside the brokerages' users array. "users.$" returns only the matching user.
   async function findUserInDatabase(email) {
     const brokerage = await db
       .collection("brokerages")
       .findOne({ "users.email": email }, { projection: { tradeName: 1, status: 1, "users.$": 1 } });
     if (!brokerage) return null;
     const [user] = brokerage.users;
-    // Hash do Redis só guarda texto: tudo vira string
+    // A Redis hash stores text only: everything becomes a string
     return {
       userId: user.userId.toHexString(),
       name: user.name,
@@ -230,7 +230,7 @@ export function createAuthService({ db, redis, stats, prefix = "kivo:", warn = (
   async function registerFailure(email) {
     return safeRedis(async (r) => {
       const failures = await r.incr(keys.failures(email));
-      if (failures === 1) await r.expire(keys.failures(email), LOCK_SECONDS); // a janela começa no 1º erro
+      if (failures === 1) await r.expire(keys.failures(email), LOCK_SECONDS); // the window starts at the first failure
       return failures;
     }, null);
   }
@@ -245,7 +245,7 @@ export function createAuthService({ db, redis, stats, prefix = "kivo:", warn = (
         throw new AppError("INVALID_INPUT", "Informe a senha.");
       }
 
-      // 2) bloqueio por excesso de tentativas
+      // 2) lock after too many attempts
       const failures = Number(await safeRedis((r) => r.get(keys.failures(normalized)), 0)) || 0;
       if (failures >= MAX_FAILED_ATTEMPTS) {
         const ttl = await safeRedis((r) => r.ttl(keys.failures(normalized)), LOCK_SECONDS);
@@ -254,8 +254,8 @@ export function createAuthService({ db, redis, stats, prefix = "kivo:", warn = (
         });
       }
 
-      // 3) Bloom Filter: se diz que NÃO existe, é certeza -> nem vai no MongoDB
-      // (se o filtro ainda não foi montado, não dá para confiar nele: considera "talvez")
+      // 3) Bloom Filter: if it says it does NOT exist, that is certain -> skip MongoDB
+      // (if the filter has not been built yet it cannot be trusted: treat it as "maybe")
       const mayExist = await safeRedis(
         async (r) => ((await r.exists(keys.emailFilter)) ? r.bf.exists(keys.emailFilter, normalized) : true),
         true
@@ -265,7 +265,7 @@ export function createAuthService({ db, redis, stats, prefix = "kivo:", warn = (
         throw invalidCredentials("bloom_filter_says_unknown");
       }
 
-      // 4) cache -> se não tiver, MongoDB (e guarda no cache)
+      // 4) cache -> on a miss, MongoDB (and store it in the cache)
       let source = "cache";
       let user = await safeRedis(async (r) => {
         const cached = await r.hGetAll(keys.userCache(normalized));
@@ -275,7 +275,7 @@ export function createAuthService({ db, redis, stats, prefix = "kivo:", warn = (
         source = "database";
         user = await findUserInDatabase(normalized);
         if (!user) {
-          // o Bloom disse "talvez" mas não existe: foi um falso positivo
+          // the Bloom filter said "maybe" but the user does not exist: a false positive
           await registerFailure(normalized);
           throw invalidCredentials("not_found_bloom_false_positive");
         }
@@ -289,7 +289,7 @@ export function createAuthService({ db, redis, stats, prefix = "kivo:", warn = (
         throw new AppError("BROKERAGE_INACTIVE", `A corretora ${user.brokerageName} está ${user.brokerageStatus}. Fale com o suporte.`);
       }
 
-      // 5) senha
+      // 5) password
       if (!(await verifyPassword(password, user.passwordHash))) {
         const count = await registerFailure(normalized);
         await stats?.recordEvent("login_failed");
@@ -303,7 +303,7 @@ export function createAuthService({ db, redis, stats, prefix = "kivo:", warn = (
         });
       }
 
-      // 6) sucesso: zera as tentativas e cria a sessão
+      // 6) success: reset the attempts and create the session
       await safeRedis((r) => r.del(keys.failures(normalized)), null);
       const token = randomBytes(24).toString("hex");
       const session = {
@@ -325,7 +325,7 @@ export function createAuthService({ db, redis, stats, prefix = "kivo:", warn = (
       return {
         token,
         user: session,
-        source, // "cache" ou "database": de onde vieram os dados do usuário
+        source, // "cache" or "database": where the user data came from
         sessionStore: savedInRedis ? "redis" : "memory",
         elapsedMs: Math.round(performance.now() - startedAt),
       };
@@ -346,7 +346,7 @@ export function createAuthService({ db, redis, stats, prefix = "kivo:", warn = (
       await safeRedis((r) => r.del(keys.session(token)), null);
     },
 
-    // Troca a senha no MongoDB e INVALIDA o cache (senão o login usaria o hash antigo por até 15 min)
+    // Changes the password in MongoDB and INVALIDATES the cache (otherwise login would use the old hash for up to 15 min)
     async changePassword(email, newPassword) {
       const normalized = normalizeEmail(email);
       if (typeof newPassword !== "string" || newPassword.length < 8) {
@@ -359,12 +359,12 @@ export function createAuthService({ db, redis, stats, prefix = "kivo:", warn = (
       await safeRedis((r) => r.del(keys.userCache(normalized)), null);
     },
 
-    // Libera uma conta bloqueada (uso administrativo / demonstração)
+    // Unlocks a locked account (admin use / demo)
     async unlock(email) {
       await safeRedis((r) => r.del(keys.failures(normalizeEmail(email))), null);
     },
 
-    // Monta o Bloom Filter com o e-mail de todos os usuários (lidos do MongoDB)
+    // Builds the Bloom Filter with every user's e-mail (read from MongoDB)
     async rebuildEmailFilter() {
       if (!redis) throw new AppError("REDIS_UNAVAILABLE", "O Bloom Filter precisa do Redis, que não está conectado.");
       const emails = (
@@ -382,11 +382,11 @@ export function createAuthService({ db, redis, stats, prefix = "kivo:", warn = (
 }
 
 // ============================================================================================
-// Demonstração no terminal (npm run a3)
+// Terminal demo (npm run login-stats)
 // ============================================================================================
-const DEMO_PREFIX = "kivo:demo:"; // chaves da simulação, apagadas no começo e no fim
+const DEMO_PREFIX = "kivo:demo:"; // simulation keys, deleted at the start and at the end
 
-// Gerador de números "aleatórios" previsível (mesma sequência toda vez): a demonstração sempre dá igual
+// Predictable "random" number generator (same sequence every time): the demo always gives the same output
 function randomGenerator(seed) {
   return () => {
     seed = (seed + 0x6d2b79f5) | 0;
@@ -396,7 +396,7 @@ function randomGenerator(seed) {
   };
 }
 
-// Executa um passo da demonstração e mostra o resultado ou o erro tratado
+// Runs one demo step and prints the result or the handled error
 async function step(label, action) {
   process.stdout.write(`\n• ${label}\n`);
   try {
@@ -419,7 +419,7 @@ async function memoryUsage(redis, key) {
   try {
     return Number(await redis.sendCommand(["MEMORY", "USAGE", key]));
   } catch {
-    return null; // alguns planos não liberam esse comando
+    return null; // some plans do not allow this command
   }
 }
 
@@ -441,7 +441,7 @@ async function demoLogin({ db, redis, auth, stats }) {
 
   const ana = "ana@horizonte.example";
   const bruno = "bruno@horizonte.example";
-  await redis.del([auth.keys.userCache(ana), auth.keys.userCache(bruno)]); // começa com o cache vazio
+  await redis.del([auth.keys.userCache(ana), auth.keys.userCache(bruno)]); // start with an empty cache
   await auth.unlock(ana);
   await auth.unlock(bruno);
 
@@ -490,7 +490,7 @@ async function demoLogin({ db, redis, auth, stats }) {
     const result = await auth.login(ana, "NovaSenha#2026");
     return `ok, dados vieram do ${result.source === "cache" ? "CACHE" : "BANCO"}`;
   });
-  await auth.changePassword(ana, DEMO_PASSWORD); // volta a senha da demonstração
+  await auth.changePassword(ana, DEMO_PASSWORD); // restore the demo password
   await auth.unlock(ana);
 
   await step("Bloom Filter de clientes: +5534988881111 já é cliente?", async () =>
@@ -519,7 +519,7 @@ async function demoProbabilistic({ redis }) {
   const demo = createStatsService({ redis, prefix: DEMO_PREFIX });
   const random = randomGenerator(2026);
 
-  // ---------- HyperLogLog: usuários únicos por dia e na semana ----------
+  // ---------- HyperLogLog: unique users per day and per week ----------
   console.log("\n[HyperLogLog] 7 dias, 30.000 logins por dia, sorteados entre 50.000 usuários:");
   const days = Array.from({ length: 7 }, (_, i) => `2026-11-${String(23 + i).padStart(2, "0")}`);
   const weekReal = new Set();
@@ -543,11 +543,11 @@ async function demoProbabilistic({ redis }) {
   console.log(`  memória: HyperLogLog de 1 dia = ${kb(hllBytes)}  x  Set com todos os usuários da semana = ${kb(setBytes)}`);
   await redis.del(setKey);
 
-  // ---------- Count-min sketch: mensagens por cliente + ranking de ações ----------
+  // ---------- Count-min sketch: messages per customer + action ranking ----------
   console.log("\n[Count-min sketch] 200.000 mensagens de 20.000 clientes (poucos clientes mandam muito):");
   const realCounts = new Map();
   for (let i = 0; i < 200_000; i++) {
-    const customer = `customer-${Math.floor(20_000 * random() ** 3)}`; // ** 3 concentra nos primeiros
+    const customer = `customer-${Math.floor(20_000 * random() ** 3)}`; // ** 3 concentrates on the first ones
     realCounts.set(customer, (realCounts.get(customer) ?? 0) + 1);
   }
   const sketchKey = demo.keys.events("messages-per-customer");
@@ -582,7 +582,7 @@ async function demoProbabilistic({ redis }) {
   const ranking = await demo.eventCounts("2026-11-30", Object.keys(actions));
   console.table(ranking.map((row) => ({ ação: row.event, "real": actionReal[row.event], "estimado (CMS)": row.count })));
 
-  // ---------- Bloom Filter: taxa de falso positivo ----------
+  // ---------- Bloom Filter: false positive rate ----------
   console.log("\n[Bloom Filter] 10.000 e-mails no filtro (erro configurado: 1%), testando 10.000 que NÃO estão:");
   const bloomKey = `${DEMO_PREFIX}bf:emails`;
   await redis.bf.reserve(bloomKey, 0.01, 10_000);
@@ -622,9 +622,9 @@ async function demoWithoutRedis({ db }) {
 async function main() {
   const withoutRedis = process.argv.includes("--sem-redis");
   const unknown = process.argv.slice(2).filter((arg) => arg !== "--sem-redis");
-  if (unknown.length > 0) throw new AppError("INVALID_ARGUMENT", `Opção desconhecida: ${unknown.join(" ")}`, { hint: "Use npm run a3 ou npm run a3 -- --sem-redis" });
+  if (unknown.length > 0) throw new AppError("INVALID_ARGUMENT", `Opção desconhecida: ${unknown.join(" ")}`, { hint: "Use npm run login-stats ou npm run login-stats -- --sem-redis" });
 
-  const redisUrl = withoutRedis ? null : requireRedisUrl(); // confere o .env antes de conectar em qualquer coisa
+  const redisUrl = withoutRedis ? null : requireRedisUrl(); // check .env before connecting to anything
   const mongo = await connectMongo();
   let redis = null;
   try {

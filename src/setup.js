@@ -1,7 +1,7 @@
-// Cria o banco "kivo", as 3 coleções (com validação e índices) e insere os documentos de exemplo.
+// Creates the "kivo" database, the 3 collections (with validation and indexes) and inserts the sample documents.
 //
-//   npm run setup        -> cria o que falta; coleções que já têm dados não são mexidas
-//   npm run setup:reset  -> apaga as coleções (inclusive as 9 da versão antiga) e cria tudo de novo
+//   npm run setup        -> creates what is missing; collections that already have data are left alone
+//   npm run setup:reset  -> drops the collections (including the 9 from the old version) and recreates everything
 import { collections, LEGACY_COLLECTIONS } from "./collections.js";
 import { buildSeedData } from "./seed-data.js";
 import { connectMongo, isMain, runCli } from "./config.js";
@@ -26,20 +26,20 @@ export async function setupDatabase(db, { reset = false, log = () => {} } = {}) 
     }
   }
 
-  // 1) Coleções + regras de validação + índices
+  // 1) Collections + validation rules + indexes
   for (const { name, validator, indexes } of collections) {
     if (!existing.has(name)) {
       await db.createCollection(name, {
         validator,
-        validationLevel: "strict", // vale para inserir e para alterar
-        validationAction: "error", // documento fora da regra é recusado
+        validationLevel: "strict", // applies to inserts and updates
+        validationAction: "error", // a document that breaks the rules is rejected
       });
       log(`  criada: ${name}`);
     }
     await db.collection(name).createIndexes(indexes);
   }
 
-  // 2) Documentos de exemplo (só em coleções vazias)
+  // 2) Sample documents (only into empty collections)
   const seed = buildSeedData();
   const summary = [];
   for (const { name } of collections) {
@@ -56,7 +56,7 @@ async function main() {
   const reset = process.argv.includes("--reset");
   const client = await connectMongo();
   try {
-    const db = client.db(); // banco definido na connection string
+    const db = client.db(); // database taken from the connection string
     console.log(`Conectado. Preparando o banco "${db.databaseName}"${reset ? " (reset)" : ""}...`);
     const summary = await setupDatabase(db, { reset, log: console.log });
     console.table(summary);

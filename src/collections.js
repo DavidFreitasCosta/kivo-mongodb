@@ -1,39 +1,39 @@
-// Definição das 3 coleções do banco "kivo".
+// Definition of the 3 collections of the "kivo" database.
 //
-//   brokerages -> a corretora com TUDO que é dela embutido: plano, histórico de planos, usuários,
-//                 seguradoras conectadas, rótulos, carteira e faturas (listas pequenas, lidas juntas)
-//   customers  -> clientes finais (podem ser milhares por corretora: ficam separados)
-//   usage      -> eventos de consumo de IA e mensagens (crescem sem parar: ficam separados)
+//   brokerages -> the brokerage with EVERYTHING it owns embedded: plan, plan history, users,
+//                 connected insurers, labels, wallet and invoices (small lists, read together)
+//   customers  -> end customers (can be thousands per brokerage: kept separate)
+//   usage      -> AI and message consumption events (grow without limit: kept separate)
 //
-// Cada coleção tem:
-//   - validator: regras ($jsonSchema) que o MongoDB confere antes de aceitar um documento;
-//   - indexes: índices para buscas rápidas e para garantir valores únicos.
+// Each collection has:
+//   - validator: rules ($jsonSchema) MongoDB checks before accepting a document;
+//   - indexes: for fast lookups and to guarantee unique values.
 
-// ---------- Pequenos atalhos para escrever os schemas ----------
+// ---------- Small shortcuts for writing the schemas ----------
 const objectId = { bsonType: "objectId" };
 const string = { bsonType: "string", minLength: 1 };
 const date = { bsonType: "date" };
 const dateOrNull = { bsonType: ["date", "null"] };
-const money = { bsonType: "decimal" }; // Decimal128: dinheiro sem erro de arredondamento
+const money = { bsonType: "decimal" }; // Decimal128: money without rounding errors
 const count = { bsonType: "int", minimum: 0 };
 const oneOf = (...values) => ({ bsonType: "string", enum: values });
 const pattern = (regex) => ({ bsonType: "string", pattern: regex });
 
-const E164_PHONE = "^\\+[1-9][0-9]{7,14}$"; // ex.: +5534999990000
+const E164_PHONE = "^\\+[1-9][0-9]{7,14}$"; // e.g. +5534999990000
 const EMAIL = "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$";
 const HEX_COLOR = "^#[0-9A-Fa-f]{6}$";
 
-// Subdocumento (fica dentro de outro documento)
+// Subdocument (lives inside another document)
 function subdocument(required, properties) {
   return { bsonType: "object", required, properties, additionalProperties: false };
 }
 
-// Lista de subdocumentos
+// List of subdocuments
 function arrayOf(item, { minItems = 0 } = {}) {
   return { bsonType: "array", minItems, items: item };
 }
 
-// Documento principal da coleção (inclui o _id)
+// Top-level document of the collection (includes _id)
 function document(required, properties) {
   return {
     $jsonSchema: {
@@ -45,17 +45,17 @@ function document(required, properties) {
   };
 }
 
-// Plano: usado no plano atual e no histórico
+// Plan: used by the current plan and by the history
 const planFields = {
   planName: oneOf("starter", "pro", "business"),
   monthlyPrice: money,
-  includedAiTokens: count, // franquia de tokens de IA por mês
-  includedMessages: count, // franquia de mensagens por mês
+  includedAiTokens: count, // monthly AI token allowance
+  includedMessages: count, // monthly message allowance
   maxUsers: { bsonType: "int", minimum: 1 },
   startedAt: date,
 };
 
-// ---------- As coleções ----------
+// ---------- The collections ----------
 export const collections = [
   {
     name: "brokerages",
@@ -65,10 +65,10 @@ export const collections = [
         "plan", "planHistory", "users", "insurers", "labels", "wallet", "invoices", "createdAt",
       ],
       {
-        // --- cadastro ---
+        // --- registration ---
         legalName: string,
         tradeName: string,
-        taxId: pattern("^[0-9]{14}$"), // CNPJ só com números
+        taxId: pattern("^[0-9]{14}$"), // CNPJ, digits only
         segments: {
           bsonType: "array",
           minItems: 1,
@@ -91,7 +91,7 @@ export const collections = [
         }),
         status: oneOf("active", "suspended", "canceled"),
 
-        // --- plano atual + histórico ---
+        // --- current plan + history ---
         plan: subdocument(Object.keys(planFields).concat("renewsAt"), {
           ...planFields,
           renewsAt: date,
@@ -105,7 +105,7 @@ export const collections = [
           })
         ),
 
-        // --- usuários do painel (dono, admin, atendente) ---
+        // --- dashboard users (owner, admin, agent) ---
         users: arrayOf(
           subdocument(["userId", "name", "email", "phone", "role", "passwordHash", "createdAt"], {
             userId: objectId,
@@ -119,7 +119,7 @@ export const collections = [
           { minItems: 1 }
         ),
 
-        // --- conexões com seguradoras ---
+        // --- insurer connections ---
         insurers: arrayOf(
           subdocument(["insurerName", "status", "capabilities", "connectedAt", "lastSyncAt"], {
             insurerName: string,
@@ -135,7 +135,7 @@ export const collections = [
           })
         ),
 
-        // --- rótulos para organizar os clientes ---
+        // --- labels to organize customers ---
         labels: arrayOf(
           subdocument(["labelId", "name", "color"], {
             labelId: objectId,
@@ -144,23 +144,23 @@ export const collections = [
           })
         ),
 
-        // --- carteira: saldo e limite de negativado ---
+        // --- wallet: balance and overdraft limit ---
         wallet: subdocument(["balance", "overdraftLimit", "currency", "status", "updatedAt"], {
-          balance: money, // pode ficar negativo, até o overdraftLimit
-          overdraftLimit: money, // quanto a corretora pode ficar negativa
+          balance: money, // may go negative, down to the overdraftLimit
+          overdraftLimit: money, // how far below zero the brokerage may go
           currency: oneOf("BRL"),
           status: oneOf("ok", "negative", "blocked"),
           updatedAt: date,
         }),
 
-        // --- faturas: mensalidade do plano e recarga da carteira ---
+        // --- invoices: plan subscription and wallet top-ups ---
         invoices: arrayOf({
           ...subdocument(
             ["invoiceId", "type", "description", "amount", "paymentMethod", "status", "dueDate", "paidAt", "createdAt"],
             {
               invoiceId: objectId,
               type: oneOf("plan", "wallet_top_up"),
-              planName: planFields.planName, // só quando type = "plan"
+              planName: planFields.planName, // only when type = "plan"
               description: string,
               amount: money,
               paymentMethod: oneOf("pix", "boleto", "credit_card"),
@@ -170,7 +170,7 @@ export const collections = [
               createdAt: date,
             }
           ),
-          // fatura de plano TEM planName; recarga NÃO tem
+          // a plan invoice HAS planName; a top-up does NOT
           anyOf: [
             { properties: { type: { enum: ["plan"] } }, required: ["planName"] },
             { properties: { type: { enum: ["wallet_top_up"] } }, not: { required: ["planName"] } },
@@ -182,7 +182,7 @@ export const collections = [
     ),
     indexes: [
       { key: { taxId: 1 }, name: "unique_tax_id", unique: true },
-      // o login procura a corretora pelo e-mail do usuário embutido
+      // login finds the brokerage by the embedded user's e-mail
       { key: { "users.email": 1 }, name: "unique_user_email", unique: true },
     ],
   },
@@ -193,9 +193,9 @@ export const collections = [
       brokerageId: objectId,
       name: string,
       whatsappNumber: pattern(E164_PHONE),
-      taxId: pattern("^[0-9]{11}$"), // CPF só com números
+      taxId: pattern("^[0-9]{11}$"), // CPF, digits only
       email: pattern(EMAIL),
-      // cópia do rótulo (id, nome e cor) para mostrar sem precisar buscar a corretora
+      // copy of the label (id, name, color) so it can be shown without loading the brokerage
       labels: arrayOf(
         subdocument(["labelId", "name", "color"], {
           labelId: objectId,
@@ -215,12 +215,12 @@ export const collections = [
   },
 
   {
-    // Consumo de tudo (IA + mensagens) com o preço de cada.
-    // Regras de preço:
-    //   IA:        totalPrice = quantity / 1.000.000 x unitPrice  (unitPrice é por 1 milhão de tokens)
-    //   Mensagens: totalPrice = quantity x unitPrice              (unitPrice é por mensagem)
-    //   quantity = includedQuantity (franquia do plano) + overageQuantity (excedente)
-    //   overagePrice = preço só do excedente, que é descontado da carteira
+    // All consumption (AI + messages) with the price of each.
+    // Pricing rules:
+    //   AI:        totalPrice = quantity / 1,000,000 x unitPrice  (unitPrice is per 1 million tokens)
+    //   Messages:  totalPrice = quantity x unitPrice              (unitPrice is per message)
+    //   quantity = includedQuantity (plan allowance) + overageQuantity (overage)
+    //   overagePrice = price of the overage only, charged to the wallet
     name: "usage",
     validator: {
       ...document(
@@ -239,11 +239,11 @@ export const collections = [
           includedQuantity: count,
           overageQuantity: count,
           overagePrice: money,
-          model: string, // só para IA
+          model: string, // AI only
           usedAt: date,
         }
       ),
-      // A unidade tem que combinar com o tipo, e franquia + excedente tem que dar a quantidade
+      // The unit must match the type, and allowance + overage must add up to the quantity
       $and: [
         {
           $or: [
@@ -262,6 +262,6 @@ export const collections = [
   },
 ];
 
-// Coleções da primeira versão (9 coleções) que agora estão embutidas em brokerages.
-// O setup --reset apaga se ainda existirem.
+// Collections from the first version (9 collections) that are now embedded in brokerages.
+// setup --reset drops them if they still exist.
 export const LEGACY_COLLECTIONS = ["plans", "users", "insurers", "labels", "wallet", "invoices"];

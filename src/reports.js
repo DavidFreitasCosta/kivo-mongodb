@@ -1,29 +1,29 @@
-// A2 — mostra as 2 funcionalidades no terminal.
+// A2 — shows the 2 features in the terminal.
 //
-//   npm run a2                                  -> as duas, mês mais recente
-//   npm run a2 -- --mes=2026-10                 -> escolhe o mês da funcionalidade 1
-//   npm run a2 -- --funcionalidade=2            -> só uma delas (1 ou 2)
-//   npm run a2 -- --passo-a-passo               -> mostra o resultado depois de CADA etapa do pipeline
+//   npm run reports                                  -> both, most recent month
+//   npm run reports -- --mes=2026-10                 -> picks the month for feature 1
+//   npm run reports -- --funcionalidade=2            -> only one of them (1 or 2)
+//   npm run reports -- --passo-a-passo               -> shows the result after EACH pipeline stage
 import { AppError, barChart, connectMongo, isMain, money, number, runCli, title, toPlain } from "./config.js";
 
 // ============================================================================================
-// Os pipelines
+// The pipelines
 // ============================================================================================
-// A2 — Duas funcionalidades com pipelines de agregação bem diferentes.
+// A2 — Two features with very different aggregation pipelines.
 //
-// Um pipeline é uma "linha de montagem": os documentos entram na primeira etapa, cada etapa
-// transforma o que recebeu e passa adiante. Aqui cada etapa vem com um título e uma explicação,
-// usados pelo modo passo a passo (npm run a2 -- --passo-a-passo).
+// A pipeline is an "assembly line": documents enter the first stage, each stage
+// transforms what it received and passes it on. Here each stage comes with a title and an explanation,
+// used by the step-by-step mode (npm run reports -- --passo-a-passo).
 //
-// Funcionalidade 1 — Fechamento de consumo do mês   (coleção usage)
-//   $match -> $group -> $group -> $lookup -> $unwind -> $project -> $sort (decrescente)
-// Funcionalidade 2 — Risco financeiro das corretoras (coleção brokerages, arrays embutidos)
-//   $unwind -> $match -> $group -> $project ($filter/$map) -> $set ($switch) -> $sort (decrescente)
+// Feature 1 — Monthly usage closing          (usage collection)
+//   $match -> $group -> $group -> $lookup -> $unwind -> $project -> $sort (descending)
+// Feature 2 — Brokerage financial risk       (brokerages collection, embedded arrays)
+//   $unwind -> $match -> $group -> $project ($filter/$map) -> $set ($switch) -> $sort (descending)
 
-// Cada etapa tem: title e explanation (texto do modo passo a passo), stage (a etapa de verdade)
-// e, opcionalmente, show (quais campos mostrar no passo a passo, para não imprimir o documento inteiro).
+// Each stage has: title and explanation (text for the step-by-step mode), stage (the actual stage)
+// and, optionally, show (which fields to print in step-by-step mode, instead of the whole document).
 
-// "2026-10" -> { start: 1º de outubro, end: 1º de novembro } (em UTC)
+// "2026-10" -> { start: October 1st, end: November 1st } (UTC)
 export function parseMonth(month) {
   const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(String(month ?? ""));
   if (!match) {
@@ -34,15 +34,15 @@ export function parseMonth(month) {
   return { start: new Date(Date.UTC(year, monthIndex, 1)), end: new Date(Date.UTC(year, monthIndex + 1, 1)) };
 }
 
-// Percentual com 1 casa; devolve null se o total for 0 (evita divisão por zero)
+// Percentage with 1 decimal; returns null when the total is 0 (avoids division by zero)
 const percent = (part, total) => ({
   $cond: [{ $gt: [total, 0] }, { $round: [{ $multiply: [{ $divide: [part, total] }, 100] }, 1] }, null],
 });
 
 // ---------------------------------------------------------------------------------------------
-// Funcionalidade 1 — Fechamento de consumo do mês
-// "Quanto cada corretora consumiu de IA e de mensagens no mês, quanto foi além da franquia
-//  (excedente) e quanto foi cobrado da carteira." Ordenado do maior excedente para o menor.
+// Feature 1 — Monthly usage closing
+// "How much AI and messaging each brokerage used in the month, how much went over the allowance
+//  (overage) and how much was charged to the wallet." Sorted from the largest overage down.
 // ---------------------------------------------------------------------------------------------
 export function monthlyUsageSteps(month) {
   const { start, end } = parseMonth(month);
@@ -137,10 +137,10 @@ export function monthlyUsageSteps(month) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Funcionalidade 2 — Risco financeiro das corretoras
-// "Quais corretoras têm faturas em aberto, quanto devem, se a carteira aguenta e se alguma
-//  seguradora está com problema." Ordenado do maior risco para o menor.
-// Trabalha em cima dos arrays EMBUTIDOS na corretora (invoices, insurers, wallet).
+// Feature 2 — Brokerage financial risk
+// "Which brokerages have open invoices, how much they owe, whether the wallet can cover it and whether
+//  any insurer connection is failing." Sorted from the highest risk down.
+// Works on the arrays EMBEDDED in the brokerage (invoices, insurers, wallet).
 // ---------------------------------------------------------------------------------------------
 export function financialRiskSteps() {
   return [
@@ -250,7 +250,7 @@ export async function financialRiskReport(db) {
   return db.collection("brokerages").aggregate(stagesOf(financialRiskSteps())).toArray();
 }
 
-// Mês do consumo mais recente ("2026-11"), para usar como padrão
+// Month of the most recent usage ("2026-11"), used as the default
 export async function latestUsageMonth(db) {
   const latest = await db.collection("usage").find({}, { projection: { usedAt: 1 } }).sort({ usedAt: -1 }).limit(1).next();
   if (!latest) {
@@ -260,7 +260,7 @@ export async function latestUsageMonth(db) {
 }
 
 // ============================================================================================
-// Tela no terminal (npm run a2)
+// Terminal screen (npm run reports)
 // ============================================================================================
 const RISK_LABEL = { high: "🔴 ALTO", medium: "🟡 MÉDIO", low: "🟢 BAIXO" };
 const TYPE_LABEL = { ai_tokens: "IA (tokens)", message_sent: "msg enviada", message_received: "msg recebida" };
@@ -276,11 +276,11 @@ function parseArgs(argv) {
   if (args.feature !== undefined && !["1", "2"].includes(args.feature)) {
     throw new AppError("INVALID_ARGUMENT", `Funcionalidade inválida: ${args.feature}`, { hint: "Use --funcionalidade=1 ou --funcionalidade=2" });
   }
-  if (args.month !== undefined) parseMonth(args.month); // valida cedo, antes de conectar
+  if (args.month !== undefined) parseMonth(args.month); // validate early, before connecting
   return args;
 }
 
-// Copia só os campos pedidos (aceita caminhos como "invoices.status", inclusive dentro de listas)
+// Copies only the requested fields (accepts paths like "invoices.status", including inside arrays)
 function pickFields(doc, paths) {
   if (!paths) return doc;
   const result = {};
@@ -300,7 +300,7 @@ function pickFields(doc, paths) {
 
 const indent = (text) => text.split("\n").map((line) => `    ${line}`).join("\n");
 
-// Roda o pipeline cortado: só a 1ª etapa, depois as 2 primeiras, depois as 3... e mostra o resultado de cada
+// Runs the pipeline cut short: only stage 1, then the first 2, then 3... and prints each result
 async function runStepByStep(collection, steps, examples = 3) {
   for (let index = 0; index < steps.length; index++) {
     const { title: stepTitle, explanation, show } = steps[index];

@@ -58,7 +58,7 @@ Por que assim: o que é pequeno e lido junto com a corretora fica **embutido** n
 | **1. Fechamento de consumo do mês**: consumo, excedente e cobrança por corretora | `usage` | `$match → $group → $group → $lookup → $unwind → $project → $sort(-1)` |
 | **2. Risco financeiro**: faturas em aberto, saldo e seguradoras com problema | `brokerages` | `$unwind → $match → $group → $project → $set($switch) → $sort(-1)` |
 
-Cada etapa tem um título e uma explicação dentro do código (`src/a2.js`); o modo `--passo-a-passo` mostra o resultado depois de cada uma.
+Cada etapa tem um título e uma explicação dentro do código (`src/reports.js`); o modo `--passo-a-passo` mostra o resultado depois de cada uma.
 
 ## 4. A3 — Redis
 
@@ -72,7 +72,7 @@ Cada etapa tem um título e uma explicação dentro do código (`src/a2.js`); o 
 - **HyperLogLog**: usuários únicos por dia e por semana.
 - **Count-min sketch**: quantas vezes cada ação aconteceu e mensagens por cliente.
 
-Tudo explicado nos comentários de `src/a3.js`.
+Tudo explicado nos comentários de `src/login-stats.js`.
 
 ## 5. Tratamento de erros
 
@@ -96,8 +96,8 @@ kivo-mongodb/
     ├── collections.js  # as 3 coleções: validação ($jsonSchema) e índices
     ├── seed-data.js    # documentos de exemplo (3 corretoras fictícias)
     ├── setup.js        # cria o banco, as coleções, os índices e insere os exemplos
-    ├── a2.js           # A2: os 2 pipelines e a tela no terminal
-    └── a3.js           # A3: login com cache, estatísticas e demonstração
+    ├── reports.js      # A2: os 2 pipelines e a tela no terminal
+    └── login-stats.js  # A3: login com cache, estatísticas e demonstração
 ```
 
 ---
@@ -132,19 +132,19 @@ Depois rode:
 ```bash
 npm install
 npm run setup:reset
-npm run a2 -- --mes=2026-10
-npm run a3
+npm run reports -- --mes=2026-10
+npm run login-stats
 ```
 
 | Comando | O que faz |
 |---|---|
 | `npm run setup` | Cria o banco `kivo`, as 3 coleções, os índices e os exemplos (não mexe no que já existe) |
 | `npm run setup:reset` | Apaga as coleções (inclusive as 9 da versão antiga) e cria tudo de novo |
-| `npm run a2` | Mostra as 2 funcionalidades da A2 (mês mais recente) |
-| `npm run a2 -- --mes=2026-10` | Escolhe o mês da funcionalidade 1 |
-| `npm run a2 -- --funcionalidade=1 --passo-a-passo` | Mostra o resultado depois de **cada etapa** do pipeline |
-| `npm run a3` | Demonstração do Redis: login com cache e estatísticas |
-| `npm run a3 -- --sem-redis` | Mostra o login funcionando sem Redis |
+| `npm run reports` | Mostra as 2 funcionalidades da A2 (mês mais recente) |
+| `npm run reports -- --mes=2026-10` | Escolhe o mês da funcionalidade 1 |
+| `npm run reports -- --funcionalidade=1 --passo-a-passo` | Mostra o resultado depois de **cada etapa** do pipeline |
+| `npm run login-stats` | Demonstração do Redis: login com cache e estatísticas |
+| `npm run login-stats -- --sem-redis` | Mostra o login funcionando sem Redis |
 
 Usuários de exemplo (todos com a senha **`Demo#2026`**, só para a demonstração):
 - `ana@horizonte.example`, `bruno@horizonte.example`, `carla@horizonte.example`;
