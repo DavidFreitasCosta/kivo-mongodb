@@ -4,8 +4,7 @@
 //   npm run setup:reset  -> apaga as coleções (inclusive as 9 da versão antiga) e cria tudo de novo
 import { collections, LEGACY_COLLECTIONS } from "./collections.js";
 import { buildSeedData } from "./seed-data.js";
-import { connectMongo, isMain } from "./config.js";
-import { runCli } from "./errors.js";
+import { connectMongo, isMain, runCli } from "./config.js";
 
 export async function setupDatabase(db, { reset = false, log = () => {} } = {}) {
   const existing = new Set(

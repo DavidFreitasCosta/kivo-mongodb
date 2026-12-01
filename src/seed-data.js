@@ -2,7 +2,7 @@
 // carteira e faturas embutidos), seus clientes e o consumo de IA e mensagens.
 // Todos os dados (CNPJ, CPF, telefones, e-mails, senhas) são inventados.
 import { Decimal128, ObjectId } from "mongodb";
-import { hashPassword } from "./passwords.js";
+import { hashPassword } from "./config.js";
 
 // Senha de todos os usuários de exemplo (só para a demonstração do login)
 export const DEMO_PASSWORD = "Demo#2026";
