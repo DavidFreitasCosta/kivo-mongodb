@@ -1,14 +1,16 @@
-// Shared pieces used by every command (setup, reports, login-stats):
+// Shared pieces used by every command (setup, reports, login-stats, graph, agent):
 //   1. configuration (.env) and the MongoDB connection
 //   2. error handling
 //   3. the Redis connection
 //   4. passwords (scrypt hash)
 //   5. terminal output (R$, tables, bar chart)
+//   6. the Neo4j connection
 import dns from "node:dns";
 import { randomBytes, scrypt as scryptCallback, scryptSync, timingSafeEqual } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { MongoClient } from "mongodb";
+import neo4j from "neo4j-driver";
 import { createClient } from "redis";
 
 // ============================================================================================
@@ -132,6 +134,17 @@ export function explainError(error) {
   }
   if (error?.name === "MongoParseError" || /Invalid scheme|Protocol and host list/i.test(message)) {
     return "A MONGODB_URI do .env está em formato inválido. Ela deve começar com mongodb+srv://";
+  }
+
+  // ----- Neo4j -----
+  if (/Neo\.ClientError\.Security\.(Unauthorized|AuthenticationRateLimit)/.test(error?.code ?? "")) {
+    return "O Neo4j recusou o usuário ou a senha. Confira NEO4J_USER e NEO4J_PASSWORD no .env.";
+  }
+  if (error?.code === "ServiceUnavailable" || /Could not perform discovery|Failed to connect to server/i.test(message)) {
+    return "Não consegui conectar no Neo4j. Confira NEO4J_URI no .env e se a instância do AuraDB está ligada (Running).";
+  }
+  if (/Neo\.ClientError\.Statement/.test(error?.code ?? "")) {
+    return `O Neo4j recusou a consulta Cypher: ${message}`;
   }
 
   // ----- Redis -----
@@ -278,4 +291,34 @@ export function barChart(rows, { label, value, format = number, width = 30 }) {
 
 export function title(text) {
   console.log(`\n${"═".repeat(text.length + 4)}\n  ${text}\n${"═".repeat(text.length + 4)}`);
+}
+
+// ============================================================================================
+// 6. Neo4j
+// ============================================================================================
+// Neo4j connection (Neo4j AuraDB Free or a local Neo4j).
+// Neo4j stores a GRAPH: nodes (vertices) connected by relationships (edges). Queries use Cypher.
+// .env: NEO4J_URI=neo4j+s://xxxx.databases.neo4j.io  NEO4J_USER=neo4j  NEO4J_PASSWORD=...
+
+export function requireNeo4jConfig() {
+  return {
+    uri: requireEnv("NEO4J_URI", "Cole o endereço do AuraDB: NEO4J_URI=neo4j+s://xxxx.databases.neo4j.io"),
+    user: process.env.NEO4J_USER?.trim() || "neo4j",
+    password: requireEnv("NEO4J_PASSWORD", "Cole a senha mostrada quando você criou a instância no AuraDB"),
+  };
+}
+
+// Connects to Neo4j and checks the connection right away (gives up after 10 s)
+export async function connectNeo4j(config = requireNeo4jConfig()) {
+  const driver = neo4j.driver(config.uri, neo4j.auth.basic(config.user, config.password), {
+    connectionTimeout: 10_000,
+    disableLosslessIntegers: true, // counts come back as normal JS numbers (not neo4j.Integer)
+  });
+  try {
+    await driver.verifyConnectivity();
+  } catch (error) {
+    await driver.close();
+    throw error;
+  }
+  return driver;
 }

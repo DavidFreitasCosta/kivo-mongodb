@@ -11,10 +11,15 @@
     "setup": "node --env-file-if-exists=.env src/setup.js",
     "setup:reset": "node --env-file-if-exists=.env src/setup.js --reset",
     "reports": "node --env-file-if-exists=.env src/reports.js",
-    "login-stats": "node --env-file-if-exists=.env src/login-stats.js"
+    "login-stats": "node --env-file-if-exists=.env src/login-stats.js",
+    "graph:setup": "node --env-file-if-exists=.env src/graph.js",
+    "graph:analysis": "node --env-file-if-exists=.env src/graph-analysis.js",
+    "agent": "node --env-file-if-exists=.env src/agent-chat.js"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
     "mongodb": "^7.8.0",
+    "neo4j-driver": "^6.3.2",
     "redis": "^6.4.0"
   }
 }
